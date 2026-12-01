@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GridPulse — Real-Time Renewable Grid Control Room</title>
+  <link rel="stylesheet" href="/static/css/dashboard.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Command Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="28" height="28" fill="none">
+            <rect x="2" y="2" width="28" height="28" rx="8" stroke="currentColor" stroke-width="2" />
+            <path d="M6 17h5l2.5-6 4 11 2.5-5H26" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </div>
+        <div class="brand-text">
+          <h1>GridPulse</h1>
+          <p class="brand-subtitle">50 Hz Renewable Grid Telemetry &amp; Orchestration</p>
+        </div>
+      </div>
+
+      <div class="topbar-status">
+        <div class="service-pills" aria-label="Backend service health">
+          <span class="pill pill-neutral" id="health-postgres">
+            <span class="dot"></span> PostgreSQL: Checking
+          </span>
+          <span class="pill pill-neutral" id="health-kafka">
+            <span class="dot"></span> Kafka KRaft: Checking
+          </span>
+          <span class="pill pill-neutral" id="sse-status" aria-live="polite">
+            <span class="dot"></span> SSE: Connecting
+          </span>
+        </div>
+
+        <div class="topbar-actions">
+          <span class="clock-readout" id="last-updated">Syncing...</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-refresh" title="Refresh all views now">
+            Refresh
+          </button>
+          <a href="/docs" target="_blank" rel="noopener noreferrer" class="btn btn-outline btn-sm">
+            API Docs
+          </a>
+        </div>
+      </div>
+    </header>
+
+    <!-- Global Connection / API Error Banner -->
+    <div class="error-banner hidden" id="global-error" role="alert">
+      <div class="error-banner-content">
+        <strong id="global-error-title">Backend connection issue</strong>
+        <span id="global-error-detail">Unable to reach GridPulse API.</span>
+      </div>
+      <button type="button" class="btn btn-sm btn-danger" id="btn-retry-connection">Retry</button>
+    </div>
+
+    <main class="main-content">
+      <!-- KPI Command Strip -->
+      <section class="kpi-grid" aria-label="Live Grid Key Performance Indicators">
+        <!-- 1. Connected Assets -->
+        <article class="kpi-card">
+          <div class="kpi-header">
+            <span class="kpi-label">Connected Assets</span>
+            <span class="badge badge-neutral" id="kpi-reporting-badge">-- reporting</span>
+          </div>
+          <div class="kpi-value" id="kpi-total-assets">--</div>
+          <div class="health-bar" aria-label="Fleet health distribution">
+            <div class="health-seg seg-online" id="health-bar-online" style="width: 0%"></div>
+            <div class="health-seg seg-degraded" id="health-bar-degraded" style="width: 0%"></div>
+            <div class="health-seg seg-offline" id="health-bar-offline" style="width: 0%"></div>
+          </div>
+          <div class="kpi-foot" id="kpi-asset-health-text">Loading fleet health...</div>
+        </article>
+
+        <!-- 2. Total Power Generation -->
+        <article class="kpi-card">
+          <div class="kpi-header">
+            <span class="kpi-label">Total Net Generation</span>
+            <span class="badge badge-emerald" id="kpi-capacity-pct">--% cap</span>
+          </div>
+          <div class="kpi-value">
+            <span id="kpi-total-mw">--</span> <span class="kpi-unit">MW</span>
+          </div>
+          <div class="progress-track">
+            <div class="progress-fill fill-emerald" id="kpi-capacity-bar" style="width: 0%"></div>
+          </div>
+          <div class="kpi-foot" id="kpi-rated-capacity">Rated capacity: -- MW</div>
+        </article>
+
+        <!-- 3. Generation Mix -->
+        <article class="kpi-card">
+          <div class="kpi-header">
+            <span class="kpi-label">Generation Mix</span>
+            <span class="badge badge-neutral">Live Split</span>
+          </div>
+          <div class="mix-values">
+            <div class="mix-item">
+              <span class="mix-dot dot-wind"></span>
+              <span class="mix-name">Wind</span>
+              <strong id="kpi-wind-mw">--</strong>
+            </div>
+            <div class="mix-item">
+              <span class="mix-dot dot-solar"></span>
+              <span class="mix-name">Solar</span>
+              <strong id="kpi-solar-mw">--</strong>
+            </div>
+            <div class="mix-item">
+              <span class="mix-dot dot-bess"></span>
+              <span class="mix-name">BESS</span>
+              <strong id="kpi-bess-mw">--</strong>
+            </div>
+          </div>
+          <div class="health-bar" aria-label="Renewable generation mix bar">
+            <div class="health-seg seg-wind" id="mix-bar-wind" style="width: 0%"></div>
+            <div class="health-seg seg-solar" id="mix-bar-solar" style="width: 0%"></div>
+            <div class="health-seg seg-bess" id="mix-bar-bess" style="width: 0%"></div>
+          </div>
+          <div class="kpi-foot">Wind / Solar / Battery net MW</div>
+        </article>
+
+        <!-- 4. 50 Hz Grid Frequency -->
+        <article class="kpi-card">
+          <div class="kpi-header">
+            <span class="kpi-label">Grid Frequency (50 Hz)</span>
+            <span class="badge badge-neutral" id="kpi-freq-badge">--</span>
+          </div>
+          <div class="kpi-value">
+            <span id="kpi-avg-freq">--</span> <span class="kpi-unit">Hz</span>
+          </div>
+          <div class="kpi-subgrid">
+            <span>Spread: <strong id="kpi-freq-spread">--</strong></span>
+            <span>Voltage: <strong id="kpi-avg-voltage">-- kV</strong></span>
+          </div>
+          <div class="kpi-foot">Safe envelope: 49.50 – 50.50 Hz</div>
+        </article>
+
+        <!-- 5. Active Alerts -->
+        <article class="kpi-card">
+          <div class="kpi-header">
+            <span class="kpi-label">Active Alerts</span>
+            <span class="badge badge-neutral" id="kpi-alerts-total-badge">-- total</span>
+          </div>
+          <div class="kpi-value" id="kpi-open-alerts">--</div>
+          <div class="alert-split">
+            <span class="badge badge-critical" id="kpi-critical-alerts">-- Critical</span>
+            <span class="badge badge-warning" id="kpi-warning-alerts">-- Warning</span>
+          </div>
+          <div class="kpi-foot">Live anomaly detection feed</div>
+        </article>
+
+        <!-- 6. Pipeline & DLQ -->
+        <article class="kpi-card">
+          <div class="kpi-header">
+            <span class="kpi-label">Ingestion &amp; DLQ</span>
+            <span class="badge badge-neutral" id="kpi-latency-badge">-- ms E2E</span>
+          </div>
+          <div class="kpi-value" id="kpi-telemetry-total">--</div>
+          <div class="kpi-subgrid">
+            <span>Last 60s: <strong id="kpi-telemetry-60s">--</strong></span>
+            <span>DLQ: <strong id="kpi-dlq-total">--</strong></span>
+          </div>
+          <div class="kpi-foot">PostgreSQL persisted readings</div>
+        </article>
+      </section>
+
+      <!-- Live Charts Row -->
+      <section class="charts-grid" aria-label="Real-time Telemetry Charts">
+        <article class="panel chart-panel">
+          <div class="panel-header">
+            <div>
+              <h2>Live Electricity Production</h2>
+              <p class="panel-subtitle">Real-time MW output across Wind, Solar, and Battery Storage</p>
+            </div>
+            <div class="chart-legend">
+              <span class="legend-item"><i class="swatch swatch-total"></i> Total</span>
+              <span class="legend-item"><i class="swatch swatch-wind"></i> Wind</span>
+              <span class="legend-item"><i class="swatch swatch-solar"></i> Solar</span>
+              <span class="legend-item"><i class="swatch swatch-bess"></i> BESS</span>
+            </div>
+          </div>
+          <div class="chart-wrap">
+            <canvas id="power-chart" aria-label="Live Electricity Production Chart"></canvas>
+            <div class="chart-empty hidden" id="power-chart-empty">Waiting for live power samples...</div>
+          </div>
+        </article>
+
+        <article class="panel chart-panel">
+          <div class="panel-header panel-header-wrap">
+            <div>
+              <h2>50 Hz Synchronous Grid Frequency</h2>
+              <p class="panel-subtitle">Closed-loop autonomous BESS dispatch stabilizes drifts outside 49.5–50.5 Hz</p>
+            </div>
+            <div class="freq-controls">
+              <span class="badge badge-bess" id="orchestration-badge">Auto-Dispatch: Ready</span>
+              <button
+                type="button"
+                class="btn btn-sm btn-warn-outline"
+                id="btn-test-underfreq"
+                title="Inject a -0.72 Hz grid frequency drop to watch BESS auto-discharge stabilize the grid"
+              >
+                ⚡ Test Dip (49.3 Hz)
+              </button>
+              <button
+                type="button"
+                class="btn btn-sm btn-bess-outline"
+                id="btn-test-overfreq"
+                title="Inject a +0.70 Hz grid frequency spike to watch BESS auto-charge absorb surplus"
+              >
+                ⚡ Test Spike (50.7 Hz)
+              </button>
+            </div>
+          </div>
+          <div class="chart-wrap">
+            <canvas id="frequency-chart" aria-label="Live Grid Frequency Chart"></canvas>
+            <div class="chart-empty hidden" id="frequency-chart-empty">Waiting for live frequency samples...</div>
+          </div>
+        </article>
+      </section>
+
+      <!-- Main Operations Grid: Asset Table + Alerts/DLQ Panel -->
+      <section class="operations-grid">
+        <!-- Asset Monitoring Table -->
+        <article class="panel assets-panel">
+          <div class="panel-header panel-header-wrap">
+            <div>
+              <h2>Renewable Asset Fleet</h2>
+              <p class="panel-subtitle" id="assets-summary-text">Loading assets from PostgreSQL...</p>
+            </div>
+
+            <div class="filter-bar">
+              <input
+                type="search"
+                id="filter-search"
+                class="input"
+                placeholder="Search ID or name (e.g. WIND-001)..."
+                aria-label="Search assets"
+              />
+              <select id="filter-type" class="select" aria-label="Filter by asset type">
+                <option value="">All Types</option>
+                <option value="wind_turbine">Wind Turbine</option>
+                <option value="solar_inverter">Solar Inverter</option>
+                <option value="battery_storage">Battery Storage</option>
+              </select>
+              <select id="filter-region" class="select" aria-label="Filter by region">
+                <option value="">All Regions</option>
+                <option value="in-west">in-west</option>
+                <option value="in-south">in-south</option>
+                <option value="eu-north">eu-north</option>
+                <option value="eu-central">eu-central</option>
+              </select>
+              <select id="filter-status" class="select" aria-label="Filter by asset status">
+                <option value="">All Statuses</option>
+                <option value="online">Online</option>
+                <option value="degraded">Degraded</option>
+                <option value="offline">Offline</option>
+                <option value="maintenance">Maintenance</option>
+              </select>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-clear-filters">Clear</button>
+            </div>
+          </div>
+
+          <div class="table-container">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Asset</th>
+                  <th>Type</th>
+                  <th>Region</th>
+                  <th>Status</th>
+                  <th class="num">Power (MW)</th>
+                  <th class="num">Freq (Hz)</th>
+                  <th class="num">Volt (kV)</th>
+                  <th class="num">Temp (°C)</th>
+                  <th class="num">Alerts</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="assets-tbody">
+                <tr>
+                  <td colspan="10" class="table-state">Loading live asset fleet...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <div class="pagination-bar">
+            <span class="pagination-info" id="assets-pagination-info">--</span>
+            <div class="pagination-controls">
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-assets-prev" disabled>Previous</button>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-assets-next" disabled>Next</button>
+            </div>
+          </div>
+        </article>
+
+        <!-- Live Alerts & DLQ Sidebar -->
+        <article class="panel alerts-panel">
+          <div class="panel-header panel-header-wrap">
+            <div>
+              <h2>Live Anomaly &amp; Pipeline Feed</h2>
+              <p class="panel-subtitle">Real-time SSE alerts &amp; Dead-Letter Queue audit</p>
+            </div>
+            <div class="tabs" role="tablist" aria-label="Feed view tabs">
+              <button type="button" class="tab active" role="tab" aria-selected="true" data-tab="active">
+                Active
+              </button>
+              <button type="button" class="tab" role="tab" aria-selected="false" data-tab="commands">
+                Dispatch
+              </button>
+              <button type="button" class="tab" role="tab" aria-selected="false" data-tab="history">
+                History
+              </button>
+              <button type="button" class="tab" role="tab" aria-selected="false" data-tab="dlq">
+                DLQ
+              </button>
+            </div>
+          </div>
+
+          <div class="feed-toolbar" id="alerts-toolbar">
+            <select id="filter-alert-severity" class="select select-sm" aria-label="Filter alerts by severity">
+              <option value="">All Severities</option>
+              <option value="critical">Critical Only</option>
+              <option value="warning">Warning Only</option>
+            </select>
+            <select id="filter-alert-rule" class="select select-sm" aria-label="Filter alerts by rule">
+              <option value="">All Rules</option>
+              <option value="grid_frequency_drift">Grid Frequency Drift</option>
+              <option value="over_temperature">Over-Temperature</option>
+              <option value="voltage_sag">Voltage Sag</option>
+              <option value="sudden_power_drop">Sudden Power Drop</option>
+              <option value="battery_low_soc">Battery Low SoC</option>
+            </select>
+          </div>
+
+          <div class="feed-list" id="feed-list" aria-live="polite">
+            <div class="empty-state">Loading live alerts...</div>
+          </div>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <!-- Asset Detail & Telemetry History Slide-Over Drawer -->
+  <div class="drawer-backdrop hidden" id="drawer-backdrop" aria-hidden="true"></div>
+  <aside
+    class="drawer hidden"
+    id="asset-drawer"
+    role="dialog"
+    aria-modal="true"
+    aria-labelledby="drawer-title"
+  >
+    <div class="drawer-header">
+      <div>
+        <div class="drawer-title-row">
+          <h2 id="drawer-title">--</h2>
+          <span class="badge badge-neutral" id="drawer-status">--</span>
+        </div>
+        <p class="panel-subtitle" id="drawer-subtitle">--</p>
+      </div>
+      <button type="button" class="btn btn-ghost btn-sm" id="btn-close-drawer" aria-label="Close asset detail drawer">
+        ✕ Close
+      </button>
+    </div>
+
+    <div class="drawer-body">
+      <div class="drawer-meta-grid" id="drawer-meta"></div>
+
+      <section class="drawer-section">
+        <div class="drawer-section-header">
+          <h3>Live Telemetry History</h3>
+          <select id="drawer-metric-select" class="select select-sm" aria-label="Select history chart metric">
+            <option value="power_output_mw">Power Output (MW)</option>
+            <option value="grid_frequency_hz">Grid Frequency (Hz)</option>
+            <option value="temperature_c">Temperature (°C)</option>
+            <option value="voltage_kv">Voltage (kV)</option>
+          </select>
+        </div>
+        <div class="drawer-chart-wrap">
+          <canvas id="asset-history-chart" aria-label="Asset telemetry history chart"></canvas>
+          <div class="chart-empty hidden" id="asset-history-empty">No telemetry recorded yet.</div>
+        </div>
+      </section>
+
+      <section class="drawer-section">
+        <div class="drawer-section-header">
+          <h3>Asset Alerts</h3>
+          <span class="muted-text" id="drawer-alerts-count">0 alerts</span>
+        </div>
+        <div class="drawer-alerts-list" id="drawer-alerts-list">
+          <div class="empty-state">Loading asset alerts...</div>
+        </div>
+      </section>
+
+      <section class="drawer-section">
+        <div class="drawer-section-header">
+          <h3>Recent Readings</h3>
+          <span class="muted-text" id="drawer-readings-count">--</span>
+        </div>
+        <div class="table-container compact-table-wrap">
+          <table class="data-table compact">
+            <thead>
+              <tr>
+                <th>Time (UTC)</th>
+                <th class="num">Power (MW)</th>
+                <th class="num">Freq (Hz)</th>
+                <th class="num">Volt (kV)</th>
+                <th class="num">Temp (°C)</th>
+                <th class="num">Sensor</th>
+              </tr>
+            </thead>
+            <tbody id="drawer-telemetry-tbody">
+              <tr><td colspan="6" class="table-state">Loading history...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  </aside>
+
+  <script type="module" src="/static/js/app.js"></script>
+</body>
+</html>

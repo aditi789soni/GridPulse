@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: gridpulse-config
+  namespace: gridpulse
+data:
+  GRIDPULSE_ENV: "production"
+  GRIDPULSE_LOG_LEVEL: "INFO"
+  KAFKA_BOOTSTRAP_SERVERS: "kafka.gridpulse.svc.cluster.local:29092"
+  KAFKA_TELEMETRY_TOPIC: "grid.telemetry.raw"
+  KAFKA_DLQ_TOPIC: "grid.telemetry.dlq"
+  KAFKA_ALERTS_TOPIC: "grid.alerts"
+  KAFKA_COMMANDS_TOPIC: "grid.commands"
+  KAFKA_CONSUMER_GROUP: "gridpulse-ingestion-group"
+  POSTGRES_HOST: "postgres.gridpulse.svc.cluster.local"
+  POSTGRES_PORT: "5432"
+  POSTGRES_DB: "gridpulse"
+  POSTGRES_USER: "gridpulse"
+  GRID_NOMINAL_FREQUENCY_HZ: "50.0"
+  SIMULATOR_ASSET_COUNT: "100"
+  SIMULATOR_INTERVAL_SECONDS: "1.0"
+  SIMULATOR_ANOMALY_RATE: "0.03"
+  SIMULATOR_MALFORMED_RATE: "0.01"
+  API_HOST: "0.0.0.0"
+  API_PORT: "8000"
+  API_CORS_ORIGINS: "http://localhost:8000,http://127.0.0.1:8000"

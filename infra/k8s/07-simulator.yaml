@@ -1,0 +1,39 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: gridpulse-simulator
+  namespace: gridpulse
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: gridpulse-simulator
+  template:
+    metadata:
+      labels:
+        app: gridpulse-simulator
+        app.kubernetes.io/part-of: gridpulse
+    spec:
+      terminationGracePeriodSeconds: 15
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: simulator
+          image: gridpulse/simulator:0.1.0
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: gridpulse-config
+          resources:
+            requests:
+              cpu: "150m"
+              memory: "192Mi"
+            limits:
+              cpu: "500m"
+              memory: "384Mi"
+          livenessProbe:
+            exec:
+              command: ["python", "-c", "import gridpulse.simulator; print('ok')"]
+            initialDelaySeconds: 15
+            periodSeconds: 30

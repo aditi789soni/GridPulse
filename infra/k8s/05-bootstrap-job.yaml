@@ -1,0 +1,37 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: gridpulse-bootstrap
+  namespace: gridpulse
+spec:
+  backoffLimit: 5
+  template:
+    metadata:
+      labels:
+        app: gridpulse-bootstrap
+        app.kubernetes.io/part-of: gridpulse
+    spec:
+      restartPolicy: OnFailure
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      containers:
+        - name: bootstrap
+          image: gridpulse/kafka-init:0.1.0
+          imagePullPolicy: IfNotPresent
+          command:
+            - sh
+            - -c
+            - python -c "from gridpulse.storage.database import Database; db = Database(); db.apply_schema(); db.close()" && python scripts/init_kafka_topics.py
+          envFrom:
+            - configMapRef:
+                name: gridpulse-config
+            - secretRef:
+                name: gridpulse-secrets
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "250m"
+              memory: "256Mi"

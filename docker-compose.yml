@@ -1,0 +1,188 @@
+# GridPulse Full-Stack Docker Compose Orchestration
+# Reads secrets and runtime settings from .env (see .env.example).
+
+services:
+  kafka:
+    image: apache/kafka:3.9.0
+    container_name: gridpulse-kafka
+    hostname: kafka
+    ports:
+      - "9092:9092"
+    environment:
+      # KRaft mode: self-managed broker + controller (no ZooKeeper)
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID:-MkU3OEVBNTcwNTJENDM2Qk}
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:29093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+
+      # Dual listeners: internal Docker network (kafka:29092) + host machine (localhost:9092)
+      KAFKA_LISTENERS: PLAINTEXT://:29092,CONTROLLER://kafka:29093,PLAINTEXT_HOST://:9092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:29092,PLAINTEXT_HOST://localhost:9092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+
+      # Single-broker durability & explicit topic management
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      KAFKA_NUM_PARTITIONS: 6
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+    volumes:
+      - kafka_data:/var/lib/kafka/data
+    healthcheck:
+      test: [ "CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:29092 > /dev/null 2>&1" ]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 15s
+    restart: unless-stopped
+    networks:
+      - gridpulse-net
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: gridpulse-postgres
+    hostname: postgres
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-gridpulse}
+      POSTGRES_USER: ${POSTGRES_USER:-gridpulse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/001_init_schema.sql:/docker-entrypoint-initdb.d/001_init_schema.sql:ro
+    healthcheck:
+      test: [ "CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-gridpulse} -d ${POSTGRES_DB:-gridpulse}" ]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+      start_period: 5s
+    restart: unless-stopped
+    networks:
+      - gridpulse-net
+
+  kafka-init:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile
+      target: kafka-init
+    container_name: gridpulse-kafka-init
+    environment:
+      GRIDPULSE_LOG_LEVEL: ${GRIDPULSE_LOG_LEVEL:-INFO}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_TELEMETRY_TOPIC: ${KAFKA_TELEMETRY_TOPIC:-grid.telemetry.raw}
+      KAFKA_DLQ_TOPIC: ${KAFKA_DLQ_TOPIC:-grid.telemetry.dlq}
+      KAFKA_ALERTS_TOPIC: ${KAFKA_ALERTS_TOPIC:-grid.alerts}
+      KAFKA_COMMANDS_TOPIC: ${KAFKA_COMMANDS_TOPIC:-grid.commands}
+    depends_on:
+      kafka:
+        condition: service_healthy
+    restart: "no"
+    networks:
+      - gridpulse-net
+
+  ingestion:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile
+      target: ingestion
+    container_name: gridpulse-ingestion
+    environment:
+      GRIDPULSE_ENV: ${GRIDPULSE_ENV:-production}
+      GRIDPULSE_LOG_LEVEL: ${GRIDPULSE_LOG_LEVEL:-INFO}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_TELEMETRY_TOPIC: ${KAFKA_TELEMETRY_TOPIC:-grid.telemetry.raw}
+      KAFKA_DLQ_TOPIC: ${KAFKA_DLQ_TOPIC:-grid.telemetry.dlq}
+      KAFKA_ALERTS_TOPIC: ${KAFKA_ALERTS_TOPIC:-grid.alerts}
+      KAFKA_COMMANDS_TOPIC: ${KAFKA_COMMANDS_TOPIC:-grid.commands}
+      KAFKA_CONSUMER_GROUP: ${KAFKA_CONSUMER_GROUP:-gridpulse-ingestion-group}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-gridpulse}
+      POSTGRES_USER: ${POSTGRES_USER:-gridpulse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      SIMULATOR_ASSET_COUNT: ${SIMULATOR_ASSET_COUNT:-100}
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    stop_grace_period: 20s
+    restart: unless-stopped
+    networks:
+      - gridpulse-net
+
+  simulator:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile
+      target: simulator
+    container_name: gridpulse-simulator
+    environment:
+      GRIDPULSE_ENV: ${GRIDPULSE_ENV:-production}
+      GRIDPULSE_LOG_LEVEL: ${GRIDPULSE_LOG_LEVEL:-INFO}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_TELEMETRY_TOPIC: ${KAFKA_TELEMETRY_TOPIC:-grid.telemetry.raw}
+      KAFKA_COMMANDS_TOPIC: ${KAFKA_COMMANDS_TOPIC:-grid.commands}
+      GRID_NOMINAL_FREQUENCY_HZ: ${GRID_NOMINAL_FREQUENCY_HZ:-50.0}
+      SIMULATOR_ASSET_COUNT: ${SIMULATOR_ASSET_COUNT:-100}
+      SIMULATOR_INTERVAL_SECONDS: ${SIMULATOR_INTERVAL_SECONDS:-1.0}
+      SIMULATOR_ANOMALY_RATE: ${SIMULATOR_ANOMALY_RATE:-0.03}
+      SIMULATOR_MALFORMED_RATE: ${SIMULATOR_MALFORMED_RATE:-0.01}
+      SIMULATOR_GRID_EVENT_PROBABILITY: ${SIMULATOR_GRID_EVENT_PROBABILITY:-0.02}
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+    stop_grace_period: 15s
+    restart: unless-stopped
+    networks:
+      - gridpulse-net
+
+  api:
+    build:
+      context: .
+      dockerfile: infra/docker/Dockerfile
+      target: api
+    container_name: gridpulse-api
+    ports:
+      - "${API_PORT:-8000}:8000"
+    environment:
+      GRIDPULSE_ENV: ${GRIDPULSE_ENV:-production}
+      GRIDPULSE_LOG_LEVEL: ${GRIDPULSE_LOG_LEVEL:-INFO}
+      KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      KAFKA_COMMANDS_TOPIC: ${KAFKA_COMMANDS_TOPIC:-grid.commands}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_DB: ${POSTGRES_DB:-gridpulse}
+      POSTGRES_USER: ${POSTGRES_USER:-gridpulse}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      API_HOST: 0.0.0.0
+      API_PORT: 8000
+      API_CORS_ORIGINS: ${API_CORS_ORIGINS:-http://localhost:8000,http://127.0.0.1:8000}
+    depends_on:
+      kafka-init:
+        condition: service_completed_successfully
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import sys, urllib.request; r = urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3); sys.exit(0 if r.status == 200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    stop_grace_period: 15s
+    restart: unless-stopped
+    networks:
+      - gridpulse-net
+
+volumes:
+  kafka_data:
+  postgres_data:
+
+networks:
+  gridpulse-net:
+    driver: bridge

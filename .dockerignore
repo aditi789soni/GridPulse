@@ -1,0 +1,21 @@
+# Exclude local environments, secrets, caches, and version control from Docker build context
+.git/
+.github/
+.venv/
+venv/
+env/
+.env
+.env.*
+!.env.example
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+logs/
+*.log
+tests/
+docs/
+infra/k8s/
