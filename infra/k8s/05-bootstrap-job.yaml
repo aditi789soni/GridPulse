@@ -22,7 +22,7 @@ spec:
           command:
             - sh
             - -c
-            - python -c "from gridpulse.storage.database import Database; db = Database(); db.apply_schema(); db.close()" && python scripts/init_kafka_topics.py
+            - python -c "from gridpulse.storage.database import Database; db = Database(); db.apply_schema(); db.close()" && python scripts/init_kafka_topics.py && python scripts/seed_assets.py
           envFrom:
             - configMapRef:
                 name: gridpulse-config

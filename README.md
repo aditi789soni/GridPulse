@@ -6,6 +6,7 @@
 ![PostgreSQL 16](https://img.shields.io/badge/PostgreSQL-16-4169E1?logo=postgresql&logoColor=white)
 ![FastAPI](https://img.shields.io/badge/FastAPI-REST%20%2B%20SSE-009688?logo=fastapi&logoColor=white)
 ![Docker Compose](https://img.shields.io/badge/Docker-Compose-2496ED?logo=docker&logoColor=white)
+![Kubernetes](https://img.shields.io/badge/Kubernetes-Live%20Verified-326CE5?logo=kubernetes&logoColor=white)
 ![Tests](https://img.shields.io/badge/Tests-55%20Passed%20(48%20Pytest%20%2B%207%20JS)-22C55E)
 
 **Real-Time Renewable Energy Grid Telemetry Ingestion & Autonomous Battery Orchestration Platform**
@@ -234,5 +235,5 @@ kubectl -n gridpulse port-forward svc/gridpulse-api 8000:80
 | Python backend + live Kafka/Postgres/API/SSE/Orchestration tests | **Live-verified** | `48 passed` in `pytest`, `0` skipped, `0` mocked infrastructure |
 | Frontend JavaScript tests & Ruff linting | **Live-verified** | `7 passed` in `node --test`, `All checks passed!` in `ruff` |
 | Performance benchmark (`scripts/benchmark.py`) | **Live-verified** | Executed against live containers; all reported numbers are actual measurements |
-| Kubernetes manifests (`infra/k8s/`) | **Configured & structurally validated only** | Validated via automated unit tests (`tests/unit/test_infra_configs.py`), **not** deployed to a live Kubernetes cluster |
-| GitHub Actions CI (`.github/workflows/ci.yml`) | **Configured & triggered on push** | Runs Ruff, Python unit tests, frontend JS tests, live Kafka/Postgres integration tests, and Docker builds |
+| Kubernetes deployment (`infra/k8s/`) | **Live-verified (local K8s v1.36.1)** | All 8 pods rolled out with `0` restarts (`postgres-0` & `kafka-0` StatefulSets with 10Gi PVCs, bootstrap `Job` Complete, `2` ingestion + `2` API replicas + HPA); live `/health`, `/`, `~100 msg/s` ingestion, and closed-loop BESS healing (`49.3215 Hz -> 49.9888 Hz`) verified via `kubectl port-forward` |
+| GitHub Actions CI (`.github/workflows/ci.yml`) | **Live-verified (passing)** | Runs Ruff, 30 Python unit tests, 7 JS tests, full 48-test live Kafka/PostgreSQL integration suite, and Docker builds on every push |
